@@ -9,6 +9,8 @@ on:
     branches: ["*"]
     paths-ignore:
       - "*.md"
+  schedule:
+    - cron: "0 3 * * 0"  # Weekly, Sunday 3AM UTC
   workflow_dispatch: # allows you to trigger manually
 
 permissions: {}
@@ -180,3 +182,53 @@ jobs:
       - name: Run pytest-run-parallel
         if: endsWith(matrix.python_version, 't')
         run: pytest --parallel-threads 4
+
+  test_ppc64le_qemu:
+    name: Test (ppc64le / QEMU)
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@49b3bc8e6bdd4a60e6116a5414239cba5943d3cf # v3
+        with:
+          platforms: ppc64le
+
+      - name: Build and test in ppc64le container
+        run: |
+          docker run --rm --platform linux/ppc64le \
+            -v ${{ github.workspace }}:/workspace \
+            -w /workspace \
+            -e BLIS_ARCH=power9 \
+            -e MAX_JOBS=2 \
+            ppc64le/ubuntu:24.04 \
+            bash -c '
+              set -eux
+
+              apt-get update
+              apt-get install -y python3 python3-pip python3-venv gcc g++ make
+
+              python3 -m venv /tmp/venv
+              . /tmp/venv/bin/activate
+
+              pip install -U build pip setuptools wheel "cython>=3.1,<4.0" "numpy>=2.0.0,<3.0.0"
+
+              python3 -c "import platform; print(platform.machine()); assert platform.machine() == \"ppc64le\""
+
+              gcc --version
+              python3 -m build --wheel
+
+              pip install dist/*.whl
+              pip install pytest "hypothesis>=4.0.0,<7.0.0"
+
+              rm -rf blis
+              python3 -c "import blis" -Werror
+              pytest tests/ -x -v -k "not threads"
+            '
