@@ -175,7 +175,17 @@ class ExtensionBuilder(build_ext):
         if machine == "aarch64":
             return "cortexa57"
         elif machine == "ppc64le":
-            return "power9"
+            try:
+                with open("/proc/cpuinfo") as f:
+                    for line in f:
+                        if line.startswith("cpu"):
+                            cpu_info = line.split(":")[1].strip().upper()
+                            if "POWER9" in cpu_info or "POWER10" in cpu_info or "POWER11" in cpu_info:
+                                return "power9"
+                            break
+            except (IOError, IndexError):
+                pass
+            return "generic"
         elif machine != "x86_64":
             return "generic"
 
